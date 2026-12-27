@@ -20,7 +20,8 @@ apart because there are two dozen of them a day per venue and league, and
 `gold-rush report` is for reading the daily ones. The fourth is a snapshot
 of every open game's order book, for a venue whose history has no size in
 it (`pull.snapshot_books`): keyed by the venue's event, not yet matched to
-an ESPN game -- the day files say which game an event is.
+an ESPN game -- the day files say which game an event is. Kalshi's spread
+ladders are there too, as `kalshi_spreads` (`pull.snapshot_spread_books`).
 
 A store is a local directory or a bucket. Local is for trying things; the
 scheduled pull writes to the bucket endgame's seasons and odds live in.
@@ -41,6 +42,9 @@ PREFIX = "markets"
 PULLS = f"{PREFIX}/_pulls"
 UPCOMING = f"{PREFIX}/_upcoming"
 BOOKS = f"{PREFIX}/_books"
+# Kalshi's spread ladders, beside its other books rather than among them: a
+# game there is a ladder of strikes, not one market with two sides.
+KALSHI_SPREADS = "kalshi_spreads"
 
 
 def day_key(venue: str, league: str, day: str) -> str:

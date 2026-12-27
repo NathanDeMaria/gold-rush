@@ -67,7 +67,13 @@ class Http:
     async def get_json(self, url: str, params: dict[str, Any] | None = None) -> Any:
         if self._session is None:
             raise RuntimeError("Http is a context manager: `async with Http() as h`")
-        query = {k: str(v) for k, v in (params or {}).items() if v is not None}
+        # A list is a repeated parameter: `tickers=A&tickers=B`.
+        query = [
+            (k, str(each))
+            for k, v in (params or {}).items()
+            if v is not None
+            for each in (v if isinstance(v, list) else [v])
+        ]
         for attempt in range(RETRIES + 1):
             async with self._limit:
                 await self._take_turn()

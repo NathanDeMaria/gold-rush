@@ -43,6 +43,7 @@ from collections.abc import Iterable
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 
+from .books import near_best
 from .http import Http
 from .leagues import League
 from .polymarket import POLYMARKET
@@ -62,10 +63,6 @@ _OPEN_AHEAD = timedelta(days=30)
 # two or three weeks. Asked in 30-day pieces in case one runs long.
 _HISTORY_WINDOW = timedelta(days=30)
 _HISTORY_MINUTES = 60
-# Book levels kept per side in a snapshot: everything within this much of
-# the best price, up to `_BOOK_LEVELS` of them.
-_BOOK_REACH = 0.10
-_BOOK_LEVELS = 20
 _WOMENS = " (W)"
 
 
@@ -170,7 +167,7 @@ def book_levels(book: dict) -> tuple[list[list[float]], list[list[float]]]:
         (round(1 - _money(level["px"]), 6), float(level["qty"]))
         for level in data.get("bids") or []
     )
-    return _near_best(long_levels), _near_best(short_levels)
+    return near_best(long_levels), near_best(short_levels)
 
 
 class PolymarketUs:
@@ -322,15 +319,6 @@ def _side(side: dict, market: str) -> Side:
         )
     )
     return Side(code=team.get("abbreviation") or "", names=names, contract=market)
-
-
-def _near_best(levels: list[tuple[float, float]]) -> list[list[float]]:
-    if not levels:
-        return []
-    best = levels[0][0]
-    return [
-        [price, qty] for price, qty in levels if price <= best + _BOOK_REACH + 1e-9
-    ][:_BOOK_LEVELS]
 
 
 def _money(value: Any) -> float:
