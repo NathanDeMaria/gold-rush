@@ -16,6 +16,7 @@ gold-rush pull kalshi nfl                              # yesterday, to the bucke
 gold-rush pull polymarket mens 2025-11-03 2026-04-07   # a season's backfill
 gold-rush upcoming                                     # today and tomorrow, everything
 gold-rush books                                        # Polymarket US's open order books
+gold-rush spread-books                                 # Kalshi's open womens spread ladders
 gold-rush report --last 3                              # what recent pulls did
 ```
 
@@ -33,6 +34,7 @@ markets/{venue}/{league}/{YYYY-MM-DD}.json          one ESPN game day, US Easter
 markets/_pulls/{venue}/{league}/{started}.json      what one pull did
 markets/_upcoming/{venue}/{league}/{started}.json   what one hourly pull did
 markets/_books/polymarket_us/{league}/{read_at}.json  every open game's book
+markets/_books/kalshi_spreads/{league}/{read_at}.json  every open spread strike's book
 ```
 
 A day's file holds every game on that day the pull matched:

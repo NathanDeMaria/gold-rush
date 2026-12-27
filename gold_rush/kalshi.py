@@ -23,6 +23,7 @@ from collections.abc import Iterable
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 
+from .books import near_best
 from .http import Http
 from .leagues import League
 from .types import PricePoint, Side, VenueGame
@@ -36,6 +37,8 @@ _PERIOD_MINUTES = 60
 # Candles asked for per request. Kalshi doesn't document a cap; two weeks
 # of hours is well inside anything it's been seen to return.
 _HISTORY_WINDOW = timedelta(days=14)
+# Tickers one order book request takes; more is a 400.
+_BOOKS_PAGE = 100
 # How far past the last day asked for the live tier's close-time filter
 # reaches. A settled market closes when its game does, but an open one is
 # scheduled to close about two days after it -- 1.9 days past its expected
@@ -201,6 +204,28 @@ class Kalshi:
             start = stop
         return [points[at] for at in sorted(points)]
 
+    async def open_spreads(self, league: League) -> list[dict]:
+        """Every open strike on `league`'s spread ladders, as Kalshi lists it."""
+        return [
+            market
+            for series in league.kalshi_spread_series
+            for market in await self._markets(
+                "/markets", {"series_ticker": series, "status": "open"}
+            )
+        ]
+
+    async def books(self, tickers: list[str]) -> dict[str, dict]:
+        """Each market's order book now, by ticker."""
+        books: dict[str, dict] = {}
+        for i in range(0, len(tickers), _BOOKS_PAGE):
+            page = await self._http.get_json(
+                API + "/markets/orderbooks",
+                {"tickers": tickers[i : i + _BOOKS_PAGE]},
+            )
+            for book in page.get("orderbooks") or []:
+                books[book["ticker"]] = book.get("orderbook_fp") or {}
+        return books
+
     async def _markets(self, path: str, params: dict[str, Any]) -> list[dict]:
         markets: list[dict] = []
         cursor = None
@@ -216,6 +241,23 @@ class Kalshi:
     async def _historical_cutoff(self) -> datetime | None:
         page = await self._http.get_json(API + "/historical/cutoff")
         return _timestamp(page.get("market_settled_ts"))
+
+
+def book_levels(book: dict) -> tuple[list[list[float]], list[list[float]]]:
+    """
+    What buying a market costs now, best first: YES's `[price, contracts]`
+    levels and NO's.
+
+    Kalshi's book is bids only, on either side. A YES is bought from whoever
+    bids for the NO, at one minus their price, and the other way round.
+    """
+
+    def asks(bids: list[list[str]] | None) -> list[list[float]]:
+        return near_best(
+            sorted((round(1 - float(p), 6), float(size)) for p, size in bids or [])
+        )
+
+    return asks(book.get("no_dollars")), asks(book.get("yes_dollars"))
 
 
 def _code(market: dict) -> str:

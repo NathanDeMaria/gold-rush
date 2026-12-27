@@ -6,6 +6,7 @@ gold-rush's command line.
     gold-rush pull polymarket mens 2025-11-03 2026-04-07 # a season's backfill
     gold-rush upcoming                                   # today and tomorrow, all of it
     gold-rush books                                      # Polymarket US's open books
+    gold-rush spread-books                               # Kalshi's open spread ladders
     gold-rush report                                     # what recent pulls did
 
 `pull` and `report` default to the bucket endgame's seasons live in, read
@@ -21,7 +22,14 @@ from datetime import date, datetime, timedelta
 from .http import Http
 from .leagues import LEAGUES
 from .leagues import league as league_named
-from .pull import VENUES, pull, read_games, snapshot_books, upcoming
+from .pull import (
+    VENUES,
+    pull,
+    read_games,
+    snapshot_books,
+    snapshot_spread_books,
+    upcoming,
+)
 from .store import PULLS, UPCOMING, open_store
 from .summary import PullSummary, render
 from .types import EASTERN
@@ -81,7 +89,8 @@ class Cli:
     ) -> None:
         """
         Pull every venue and league for today and the `days - 1` after it,
-        then snapshot Polymarket US's books (`books`).
+        then snapshot Polymarket US's books (`books`) and Kalshi's spread
+        ladders (`spread_books`).
 
         The hourly job: prices on the games that haven't been played, so a
         page can show the market before a game rather than the morning after
@@ -101,6 +110,11 @@ class Cli:
             print(render(summary, misses=3))
         written, book_failures = asyncio.run(snapshot_books(LEAGUES, store=store))
         failures += book_failures
+        ladders, ladder_failures = asyncio.run(
+            snapshot_spread_books(LEAGUES, store=store)
+        )
+        written += ladders
+        failures += ladder_failures
         print(f"{len(written)} book snapshots", file=sys.stderr)
         print(f"wrote to {store.describe()}", file=sys.stderr)
         if failures:
@@ -122,6 +136,28 @@ class Cli:
         store = open_store(out or _bucket())
         written, failures = asyncio.run(
             snapshot_books(leagues or tuple(LEAGUES), store=store)
+        )
+        for key in written:
+            print(key)
+        if failures:
+            print("\n".join(["failed:", *failures]), file=sys.stderr)
+            raise SystemExit(1)
+
+    def spread_books(self, *leagues: str, out: str | None = None) -> None:
+        """
+        Snapshot the order book of every open strike on Kalshi's spreads.
+
+            gold-rush spread-books                  # every league with a series
+            gold-rush spread-books womens --out /tmp/books
+
+        Kalshi keeps a settled market's hourly quotes but not its sizes, so
+        the hourly job runs this after `upcoming` too.
+        """
+        for name in leagues:
+            league_named(name)
+        store = open_store(out or _bucket())
+        written, failures = asyncio.run(
+            snapshot_spread_books(leagues or tuple(LEAGUES), store=store)
         )
         for key in written:
             print(key)

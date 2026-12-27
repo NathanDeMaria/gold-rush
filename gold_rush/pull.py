@@ -37,11 +37,20 @@ from endgame_aws import list_all_keys, read_seasons
 
 from .http import Http
 from .kalshi import KALSHI, Kalshi
+from .kalshi import book_levels as kalshi_levels
 from .leagues import league as league_named
 from .match import Matched, Schedule, match
 from .polymarket import POLYMARKET, Polymarket
 from .polymarket_us import POLYMARKET_US, PolymarketUs, book_levels
-from .store import PULLS, UPCOMING, Store, book_key, day_key, pull_key
+from .store import (
+    KALSHI_SPREADS,
+    PULLS,
+    UPCOMING,
+    Store,
+    book_key,
+    day_key,
+    pull_key,
+)
 from .summary import PullSummary
 from .types import PricePoint, VenueGame
 
@@ -216,6 +225,69 @@ async def snapshot_books(
                 written.append(key)
             except Exception as exc:  # reported, and fails the job at the end
                 failures.append(f"{POLYMARKET_US}/{name}: {exc!r}")
+    return written, failures
+
+
+async def snapshot_spread_books(
+    leagues: Iterable[str], *, store: Store
+) -> tuple[list[str], list[str]]:
+    """
+    The order book of every open strike on Kalshi's spread ladders, for each
+    of `leagues` with a spread series.
+
+    Kalshi serves a settled market's hourly quotes but never its sizes, so
+    this is the only record of how much of a spread could have been bought.
+    One file per league per run, keyed by event and unmatched: a ladder's
+    event is its game's moneyline event under another series, so the day
+    files say which game it is. `yes` and `no` are what buying each costs,
+    `[price, contracts]` best first, out to ten cents past the best price; a
+    strike with nobody on either side is left out. Returns the keys written
+    and, as `"kalshi_spreads/league: error"`, the leagues that failed.
+    """
+    written: list[str] = []
+    failures: list[str] = []
+    async with Http(per_second=Kalshi.per_second) as http:
+        client = Kalshi(http)
+        for name in leagues:
+            spec = league_named(name)
+            if not spec.kalshi_spread_series:
+                continue
+            try:
+                read_at = datetime.now(UTC)
+                markets = await client.open_spreads(spec)
+                books = await client.books([m["ticker"] for m in markets])
+                games: dict[str, dict] = {}
+                for market in markets:
+                    yes, no = kalshi_levels(books.get(market["ticker"]) or {})
+                    if not yes and not no:
+                        continue
+                    event = market["event_ticker"]
+                    game = games.setdefault(event, {"event": event, "strikes": []})
+                    game["strikes"].append(
+                        {
+                            "market": market["ticker"],
+                            "strike": _number(market.get("floor_strike")),
+                            "contracts_traded": _number(market.get("volume_fp")),
+                            "yes": yes,
+                            "no": no,
+                        }
+                    )
+                key = book_key(KALSHI_SPREADS, name, read_at.strftime("%Y%m%dT%H%M%SZ"))
+                await store.write(
+                    key,
+                    json.dumps(
+                        {
+                            "venue": KALSHI,
+                            "league": name,
+                            "read_at": read_at.isoformat(),
+                            "fields": ["price", "contracts"],
+                            "games": list(games.values()),
+                        }
+                    ).encode(),
+                )
+                written.append(key)
+            except Exception as exc:  # reported, and fails the job at the end
+                failures.append(f"{KALSHI_SPREADS}/{name}: {exc!r}")
     return written, failures
 
 

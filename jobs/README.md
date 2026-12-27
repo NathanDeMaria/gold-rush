@@ -46,7 +46,8 @@ the morning after replaces it with the whole game. It's one job rather than
 a schedule per pair, to keep it at 24 a day on the shared queue; inside it
 the venues run side by side and each one's leagues take turns. Then it
 snapshots Polymarket US's order book on every open game into
-`markets/_books/` (`gold-rush books`), the only record of size there. Its
+`markets/_books/` (`gold-rush books`), the only record of size there, and
+the same for Kalshi's womens spread ladders (`gold-rush spread-books`). Its
 summaries go to `markets/_upcoming/` rather than `_pulls/`, so they don't
 bury the daily ones -- `gold-rush report --upcoming` reads them.
 

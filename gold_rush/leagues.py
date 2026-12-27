@@ -40,6 +40,9 @@ class League(NamedTuple):
     # seasons (`cbb-2025` holds 2026-27 games), so all of them are asked.
     polymarket_us_league: str
     polymarket_us_series: tuple[int, ...]
+    # Kalshi's spread ladders, for the leagues whose books are snapshotted
+    # (`pull.snapshot_spread_books`).
+    kalshi_spread_series: tuple[str, ...] = ()
 
 
 LEAGUES = {
@@ -88,6 +91,7 @@ LEAGUES = {
             (10471,),
             "wcbb",
             (21,),
+            ("KXNCAAWBSPREAD",),
         ),
     )
 }

@@ -4,8 +4,20 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any, cast
 
-from .kalshi import KALSHI, Kalshi, event_day, games_from_markets, price_points
+import pytest
+
+from . import pull as pull_module
+from .kalshi import (
+    KALSHI,
+    Kalshi,
+    book_levels,
+    event_day,
+    games_from_markets,
+    price_points,
+)
 from .leagues import league
+from .pull import snapshot_spread_books
+from .store import LocalStore
 from .types import PricePoint
 
 TESTDATA = Path(__file__).parent / "testdata"
@@ -164,3 +176,100 @@ def test_an_open_market_is_listed_before_its_game() -> None:
     closes = datetime(2026, 10, 4, 0, 15, tzinfo=UTC).timestamp()
     assert asked["max_close_ts"] > closes
     assert [game.day for game in games] == [date(2026, 10, 1)]
+
+
+def test_a_yes_is_bought_from_the_no_bids_and_a_no_from_the_yes_bids() -> None:
+    book = {
+        "yes_dollars": [["0.0100", "53210.01"], ["0.4000", "5.00"], ["0.4500", "7.50"]],
+        "no_dollars": [["0.5000", "3.00"], ["0.5200", "20.00"]],
+    }
+
+    yes, no = book_levels(book)
+
+    assert yes == [[0.48, 20.0], [0.5, 3.0]]
+    # The penny bid is far past ten cents of the best.
+    assert no == [[0.55, 7.5], [0.6, 5.0]]
+    assert book_levels({}) == ([], [])
+
+
+class _BooksHttp:
+    """Kalshi's market list and batch order books, a hundred tickers at most."""
+
+    def __init__(self, count: int) -> None:
+        self.tickers = [f"KXNCAAWBSPREAD-26DEC28AB-A{i}" for i in range(count)]
+        self.asked: list[int] = []
+
+    async def get_json(self, url: str, params: dict[str, Any] | None = None) -> Any:
+        assert params is not None
+        if url.endswith("/markets"):
+            assert params["status"] == "open"
+            return {"markets": [{"ticker": t} for t in self.tickers]}
+        self.asked.append(len(params["tickers"]))
+        return {
+            "orderbooks": [
+                {"ticker": t, "orderbook_fp": {"yes_dollars": [["0.4", "1"]]}}
+                for t in params["tickers"]
+            ]
+        }
+
+
+def test_books_are_asked_for_a_hundred_at_a_time() -> None:
+    http = _BooksHttp(250)
+    client = Kalshi(cast(Any, http))
+
+    async def read() -> dict[str, dict]:
+        markets = await client.open_spreads(league("womens"))
+        return await client.books([m["ticker"] for m in markets])
+
+    books = asyncio.run(read())
+
+    assert list(books) == http.tickers
+    assert http.asked == [100, 100, 50]
+
+
+async def test_spread_books_are_snapshot_by_game_for_leagues_with_a_series(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    event = "KXNCAAWBSPREAD-26DEC28AB"
+
+    async def open_spreads(self: Kalshi, spec: Any) -> list[dict]:
+        return [
+            {"ticker": f"{event}-A{n}", "event_ticker": event, "floor_strike": n - 0.5}
+            for n in (4, 7)
+        ]
+
+    async def books(self: Kalshi, tickers: list[str]) -> dict[str, dict]:
+        return {tickers[0]: {"no_dollars": [["0.52", "20"]]}, tickers[1]: {}}
+
+    monkeypatch.setattr(pull_module.Kalshi, "open_spreads", open_spreads)
+    monkeypatch.setattr(pull_module.Kalshi, "books", books)
+
+    written, failures = await snapshot_spread_books(
+        ["nfl", "womens"], store=LocalStore(tmp_path)
+    )
+
+    assert failures == []
+    [key] = written
+    assert key.startswith("markets/_books/kalshi_spreads/womens/")
+    [game] = json.loads((tmp_path / key).read_text())["games"]
+    assert game["event"] == event
+    [strike] = game["strikes"]
+    assert strike["strike"] == 3.5
+    assert strike["yes"] == [[0.48, 20.0]]
+    assert strike["no"] == []
+
+
+async def test_a_spread_listing_that_fails_is_reported(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def down(self: Kalshi, spec: Any) -> list[dict]:
+        raise ConnectionError("listing is down")
+
+    monkeypatch.setattr(pull_module.Kalshi, "open_spreads", down)
+
+    written, failures = await snapshot_spread_books(
+        ["womens"], store=LocalStore(tmp_path)
+    )
+
+    assert written == []
+    assert failures == ["kalshi_spreads/womens: ConnectionError('listing is down')"]
